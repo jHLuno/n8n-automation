@@ -1,0 +1,256 @@
+{
+  "name": "Telegram SEO Article to Tilda Draft",
+  "active": false,
+  "nodes": [
+    {
+      "name": "Telegram Trigger",
+      "type": "n8n-nodes-base.telegramTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {},
+      "notes": "Scaffold only. Receives Telegram bot messages using TELEGRAM_BOT_TOKEN; mirrors the input entrypoint for automation/lib/telegram-input.ts."
+    },
+    {
+      "name": "Parse Telegram Input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {},
+      "notes": "Parse message text into topic, article type, and options; mirror automation/lib/telegram-input.ts validation."
+    },
+    {
+      "name": "Generate Keywords - OpenRouter",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {},
+      "notes": "Call OpenRouter with OPENROUTER_API_KEY using automation/prompts/keyword-generation.md and keyword model config."
+    },
+    {
+      "name": "Generate Article - OpenRouter",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        0
+      ],
+      "parameters": {},
+      "notes": "Call OpenRouter using automation/prompts/article-generation.md and automation/article-generation.config.json constraints."
+    },
+    {
+      "name": "Validate Article",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        0
+      ],
+      "parameters": {},
+      "notes": "Validate generated JSON with the same rules as automation/lib/article-validation.ts before preview or repair."
+    },
+    {
+      "name": "Repair Article If Needed",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1100,
+        0
+      ],
+      "parameters": {},
+      "notes": "If validation fails, route to an OpenRouter repair step using automation/prompts/article-repair.md; keep only compact state IDs."
+    },
+    {
+      "name": "Send Telegram Preview",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1320,
+        0
+      ],
+      "parameters": {},
+      "notes": "Send title, description, body preview, and inline callbacks such as ok, edit, and draft; callback_data must stay short."
+    },
+    {
+      "name": "Handle Edit Callback",
+      "type": "n8n-nodes-base.telegramTrigger",
+      "typeVersion": 1,
+      "position": [
+        1540,
+        0
+      ],
+      "parameters": {},
+      "notes": "Receive short callback IDs such as edit:<draftId> and send:<draftId>; use n8n execution/workflow memory to find the draft article state."
+    },
+    {
+      "name": "Route Send Callback",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        1760,
+        0
+      ],
+      "parameters": {},
+      "notes": "Route callback_data. Only send:<draftId> may continue to Create Tilda Draft Page; edit:<draftId> continues to article revision."
+    },
+    {
+      "name": "Revise Article - OpenRouter",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1980,
+        -120
+      ],
+      "parameters": {},
+      "notes": "Call OpenRouter with automation/prompts/article-revision.md to apply Telegram edit instructions and return the same JSON shape."
+    },
+    {
+      "name": "Create Tilda Draft Page",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1980,
+        120
+      ],
+      "parameters": {},
+      "notes": "Create a Tilda draft page only after Route Send Callback receives send:<draftId>; use TILDA_PUBLIC_KEY, TILDA_SECRET_KEY, and TILDA_PROJECT_ID; mirror automation/lib/tilda-payload.ts."
+    }
+  ],
+  "connections": {
+    "Telegram Trigger": {
+      "main": [
+        [
+          {
+            "node": "Parse Telegram Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Telegram Input": {
+      "main": [
+        [
+          {
+            "node": "Generate Keywords - OpenRouter",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate Keywords - OpenRouter": {
+      "main": [
+        [
+          {
+            "node": "Generate Article - OpenRouter",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate Article - OpenRouter": {
+      "main": [
+        [
+          {
+            "node": "Validate Article",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Article": {
+      "main": [
+        [
+          {
+            "node": "Repair Article If Needed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Repair Article If Needed": {
+      "main": [
+        [
+          {
+            "node": "Send Telegram Preview",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Generate Article - OpenRouter",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Handle Edit Callback": {
+      "main": [
+        [
+          {
+            "node": "Route Send Callback",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route Send Callback": {
+      "main": [
+        [
+          {
+            "node": "Revise Article - OpenRouter",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Create Tilda Draft Page",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Revise Article - OpenRouter": {
+      "main": [
+        [
+          {
+            "node": "Validate Article",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "requiredCredentials": [
+      "TELEGRAM_BOT_TOKEN",
+      "OPENROUTER_API_KEY",
+      "TILDA_PUBLIC_KEY",
+      "TILDA_SECRET_KEY",
+      "TILDA_PROJECT_ID"
+    ],
+    "stateStorage": "n8n execution/workflow memory",
+    "publishingMode": "tilda draft only"
+  }
+}

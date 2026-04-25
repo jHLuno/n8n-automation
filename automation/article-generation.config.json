@@ -1,0 +1,87 @@
+{
+  "targetLanguage": "ru",
+  "targetMarket": "Kazakhstan",
+  "defaultCity": "Казахстан",
+  "defaultAudience": "ИП, ТОО, владельцы малого бизнеса, бухгалтеры",
+  "requiredSiteLink": "https://buhgalteralmaty.kz",
+  "allowedArticleTypes": ["service", "explainer", "commercial", "blog", "auto"],
+  "openRouter": {
+    "endpoint": "https://openrouter.ai/api/v1/chat/completions",
+    "models": {
+      "keywordGeneration": "nvidia/llama-3.1-nemotron-ultra-253b-v1:free",
+      "articleGeneration": "nvidia/llama-3.1-nemotron-ultra-253b-v1:free",
+      "articleRevision": "nvidia/llama-3.1-nemotron-ultra-253b-v1:free",
+      "articleRepair": "nvidia/llama-3.1-nemotron-ultra-253b-v1:free"
+    },
+    "temperature": {
+      "keywords": 0.35,
+      "article": 0.55,
+      "revision": 0.45,
+      "repair": 0.25
+    },
+    "maxTokens": {
+      "keywords": 1200,
+      "article": 3500,
+      "revision": 3500,
+      "repair": 3500
+    }
+  },
+  "articleBody": {
+    "characters": {
+      "minExclusive": 2500,
+      "maxExclusive": 2700
+    },
+    "allowedTags": ["b", "strong", "i", "u", "code", "a"],
+    "forbiddenTags": ["h1", "h2", "h3", "h4", "ul", "ol", "li", "div", "p", "table", "thead", "tbody", "tr", "td", "th", "br", "span"],
+    "forbiddenEntities": ["&nbsp;"],
+    "forbiddenSpecialCharacters": ["*", "#", "«", "»", "'"],
+    "requiredSections": ["FAQ", "CTA"],
+    "headingTag": "b",
+    "keywordTag": "strong"
+  },
+  "title": {
+    "minCharacters": 55,
+    "maxCharacters": 60,
+    "primaryKeywordNearStart": true
+  },
+  "description": {
+    "minCharacters": 150,
+    "maxCharacters": 160
+  },
+  "keywordCoverage": {
+    "primaryKeyword": {
+      "mustAppearInTitle": true,
+      "mustAppearInDescription": true,
+      "mustAppearInFirstBodyCharacters": 500,
+      "targetDensityPercent": {
+        "min": 3,
+        "max": 5
+      }
+    },
+    "minimumHighFrequencyKeywords": 2,
+    "minimumMediumTailKeywords": 2,
+    "minimumLongTailKeywords": 2,
+    "minimumGeoKeywords": 1,
+    "preferredGeoKeywords": 2
+  },
+  "styleRules": {
+    "addressReaderAs": "вы",
+    "tone": "дружелюбный, понятный, экспертный",
+    "structure": "перевернутая пирамида",
+    "language": "только русский язык",
+    "avoidInventedFacts": true,
+    "noMarkdown": true,
+    "noLists": true,
+    "noTables": true,
+    "noEmoji": true,
+    "noForeignWords": true
+  },
+  "forbiddenPhrases": [
+    "в эпоху цифровизации",
+    "спрос растет",
+    "все чаще выбирают",
+    "всё чаще выбирают",
+    "динамично развивающийся",
+    "на сегодняшний день"
+  ]
+}

@@ -3,125 +3,541 @@
   "active": false,
   "nodes": [
     {
+      "id": "9c2698a2-06c1-4bd9-a274-4a12f432f001",
       "name": "Telegram Trigger",
       "type": "n8n-nodes-base.telegramTrigger",
-      "typeVersion": 1,
+      "typeVersion": 1.2,
       "position": [
         0,
-        0
+        160
       ],
-      "parameters": {},
-      "notes": "Scaffold only. Receives Telegram bot messages using TELEGRAM_BOT_TOKEN; mirrors the input entrypoint for automation/lib/telegram-input.ts."
+      "parameters": {
+        "updates": [
+          "message",
+          "callback_query"
+        ],
+        "additionalFields": {}
+      },
+      "notes": "Single Telegram entrypoint for new article requests, edit button callbacks, edit instruction messages, and send-to-Tilda callbacks.",
+      "notesInFlow": true
     },
     {
+      "id": "9c2698a2-06c1-4bd9-a274-4a12f432f002",
+      "name": "Route Telegram Event",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        260,
+        160
+      ],
+      "parameters": {
+        "jsCode": "const store = $getWorkflowStaticData('global');\nstore.drafts ??= {};\nstore.latestDraftByChat ??= {};\nstore.pendingEditByChat ??= {};\n\nconst callbackData = $json.callback_query?.data ?? '';\nconst callbackChatId = $json.callback_query?.message?.chat?.id;\nconst messageText = ($json.message?.text ?? '').trim();\nconst messageChatId = $json.message?.chat?.id;\nconst chatId = callbackChatId ?? messageChatId;\n\nconst output = {\n  action: 'ignore',\n  chatId,\n  rawText: messageText,\n  callbackData,\n  editInstruction: '',\n  draftId: '',\n  request: null,\n  keywords: null,\n  draft: null,\n};\n\nfunction loadDraft(draftId) {\n  const stored = store.drafts[draftId];\n  if (!stored) {\n    throw new Error(`Draft ${draftId} is missing from workflow memory. Start a new article request.`);\n  }\n  output.draftId = draftId;\n  output.request = stored.request;\n  output.keywords = stored.keywords;\n  output.draft = stored.draft;\n}\n\nif (callbackData.startsWith('send:')) {\n  const draftId = callbackData.slice(5);\n  loadDraft(draftId);\n  output.action = 'send_to_tilda';\n} else if (callbackData.startsWith('edit:')) {\n  const draftId = callbackData.slice(5);\n  loadDraft(draftId);\n  if (!chatId) {\n    throw new Error('Edit callback is missing Telegram chat ID.');\n  }\n  store.pendingEditByChat[String(chatId)] = draftId;\n  output.action = 'ask_edit_instruction';\n} else if (messageText) {\n  const pendingDraftId = chatId ? store.pendingEditByChat[String(chatId)] : undefined;\n\n  if (pendingDraftId) {\n    delete store.pendingEditByChat[String(chatId)];\n    loadDraft(pendingDraftId);\n    output.action = 'apply_edit_instruction';\n    output.editInstruction = messageText.replace(/^edit\\s*:\\s*/i, '').trim() || messageText;\n  } else {\n    output.action = 'new_article_request';\n  }\n}\n\nreturn [{ json: output }];"
+      },
+      "notes": "Uses workflow static data for short-lived draft memory. Button edit sets a pending edit draft for the chat; the next chat message becomes the revision instruction.",
+      "notesInFlow": true
+    },
+    {
+      "id": "9c2698a2-06c1-4bd9-a274-4a12f432f003",
+      "name": "Route Incoming Action",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        520,
+        160
+      ],
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "outputKey": "New Article Request",
+              "conditions": {
+                "options": {
+                  "version": 2,
+                  "leftValue": "",
+                  "caseSensitive": true,
+                  "typeValidation": "strict"
+                },
+                "combinator": "and",
+                "conditions": [
+                  {
+                    "id": "cond-route-new",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "leftValue": "={{ $json.action }}",
+                    "rightValue": "new_article_request"
+                  }
+                ]
+              },
+              "renameOutput": true
+            },
+            {
+              "outputKey": "Ask Edit Instruction",
+              "conditions": {
+                "options": {
+                  "version": 2,
+                  "leftValue": "",
+                  "caseSensitive": true,
+                  "typeValidation": "strict"
+                },
+                "combinator": "and",
+                "conditions": [
+                  {
+                    "id": "cond-route-ask-edit",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "leftValue": "={{ $json.action }}",
+                    "rightValue": "ask_edit_instruction"
+                  }
+                ]
+              },
+              "renameOutput": true
+            },
+            {
+              "outputKey": "Apply Edit Instruction",
+              "conditions": {
+                "options": {
+                  "version": 2,
+                  "leftValue": "",
+                  "caseSensitive": true,
+                  "typeValidation": "strict"
+                },
+                "combinator": "and",
+                "conditions": [
+                  {
+                    "id": "cond-route-apply-edit",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "leftValue": "={{ $json.action }}",
+                    "rightValue": "apply_edit_instruction"
+                  }
+                ]
+              },
+              "renameOutput": true
+            },
+            {
+              "outputKey": "Send To Tilda",
+              "conditions": {
+                "options": {
+                  "version": 2,
+                  "leftValue": "",
+                  "caseSensitive": true,
+                  "typeValidation": "strict"
+                },
+                "combinator": "and",
+                "conditions": [
+                  {
+                    "id": "cond-route-send",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "leftValue": "={{ $json.action }}",
+                    "rightValue": "send_to_tilda"
+                  }
+                ]
+              },
+              "renameOutput": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "notes": "Actual routing rules. This is what the previous scaffold was missing.",
+      "notesInFlow": true
+    },
+    {
+      "id": "9c2698a2-06c1-4bd9-a274-4a12f432f004",
+      "name": "Ignore Update",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        780,
+        420
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "9c2698a2-06c1-4bd9-a274-4a12f432f005",
+      "name": "Ask For Edit Instruction",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        780,
+        40
+      ],
+      "parameters": {
+        "chatId": "={{ $json.chatId }}",
+        "text": "={{ `Reply with your edit instruction for draft ${$json.draftId}. Example: shorten the introduction and add more detail about 910 form deadlines.` }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "notes": "After the user taps Edit, the next plain Telegram message from that chat is treated as the revision instruction.",
+      "notesInFlow": true
+    },
+    {
+      "id": "9c2698a2-06c1-4bd9-a274-4a12f432f006",
       "name": "Parse Telegram Input",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        220,
-        0
+        780,
+        240
       ],
-      "parameters": {},
-      "notes": "Parse message text into topic, article type, and options; mirror automation/lib/telegram-input.ts validation."
+      "parameters": {
+        "jsCode": "const rawText = ($json.rawText ?? '').trim();\nif (!rawText) {\n  throw new Error('Telegram message must include a topic.');\n}\n\nconst allowedTypes = new Set(['service', 'explainer', 'commercial', 'blog', 'auto']);\n\nfunction normalizeText(value) {\n  return value.replace(/\\s+/g, ' ').trim();\n}\n\nfunction hasToken(text, token) {\n  const tokenPattern = new RegExp(`(^|[^\\\\p{L}\\\\p{N}_])${token}(?=$|[^\\\\p{L}\\\\p{N}_])`, 'iu');\n  return tokenPattern.test(text);\n}\n\nfunction inferArticleType(topic) {\n  const normalized = topic.toLowerCase();\n  if (hasToken(normalized, 'как') || /форма|сдать|сдавать|налог|отчет|деклараци/.test(normalized)) {\n    return 'explainer';\n  }\n  if (/аутсорсинг|стоимость|цена|заказать|услуг/.test(normalized)) {\n    return 'commercial';\n  }\n  if (/сопровождение|ведение|обслуживание/.test(normalized)) {\n    return 'service';\n  }\n  return 'blog';\n}\n\nfunction parsePositiveInteger(value) {\n  if (!value || !/^[1-9]\\d*$/.test(value)) {\n    return undefined;\n  }\n  return Number.parseInt(value, 10);\n}\n\nconst fields = new Map();\nfor (const part of rawText.split(/[;\\r\\n]+/)) {\n  const separatorIndex = part.indexOf(':');\n  if (separatorIndex === -1) {\n    continue;\n  }\n\n  const key = normalizeText(part.slice(0, separatorIndex)).toLowerCase();\n  const value = normalizeText(part.slice(separatorIndex + 1));\n  if (key && value) {\n    fields.set(key, value);\n  }\n}\n\nconst explicitTopic = fields.get('topic');\nconst topic = explicitTopic ?? (fields.size === 0 ? normalizeText(rawText) : '');\nif (!topic) {\n  throw new Error('Telegram message must include a topic.');\n}\n\nconst rawType = fields.get('type')?.toLowerCase();\nconst type = rawType && allowedTypes.has(rawType) ? rawType : 'auto';\nconst request = {\n  topic,\n  type: type === 'auto' ? inferArticleType(topic) : type,\n  requestedType: type,\n  city: fields.get('city') ?? 'Казахстан',\n  audience: fields.get('audience') ?? 'ИП, ТОО, владельцы малого бизнеса, бухгалтеры',\n  requestedLength: parsePositiveInteger(fields.get('length')),\n  rawText: normalizeText(rawText),\n};\n\nreturn [{ json: { chatId: $json.chatId, request } }];"
+      },
+      "notes": "Mirrors automation/lib/telegram-input.ts and infers article type when the user sends a plain topic.",
+      "notesInFlow": true
     },
     {
+      "id": "9c2698a2-06c1-4bd9-a274-4a12f432f007",
       "name": "Generate Keywords - OpenRouter",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        440,
-        0
+        1040,
+        240
       ],
-      "parameters": {},
-      "notes": "Call OpenRouter with OPENROUTER_API_KEY using automation/prompts/keyword-generation.md and keyword model config."
+      "parameters": {
+        "url": "https://openrouter.ai/api/v1/chat/completions",
+        "method": "POST",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.OPENROUTER_API_KEY }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({\n  model: 'nvidia/llama-3.1-nemotron-ultra-253b-v1:free',\n  temperature: 0.35,\n  max_tokens: 1200,\n  messages: [\n    {\n      role: 'system',\n      content: [\n        'You are an SEO keyword strategist for accounting services in Kazakhstan.',\n        'Return valid JSON only with keys primary_keyword, high_frequency_keywords, medium_tail_keywords, long_tail_keywords, geo_keywords, search_intent, recommended_angle.',\n        'Use Russian keyword phrases, preserve Kazakhstan relevance, and do not invent business facts.'\n      ].join('\\n')\n    },\n    {\n      role: 'user',\n      content: JSON.stringify($('Parse Telegram Input').first().json.request)\n    }\n  ]\n}) }}",
+        "options": {}
+      },
+      "notes": "Real POST request with OpenRouter headers and JSON body.",
+      "notesInFlow": true
     },
     {
+      "id": "9c2698a2-06c1-4bd9-a274-4a12f432f008",
+      "name": "Parse Keywords Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1300,
+        240
+      ],
+      "parameters": {
+        "jsCode": "const request = $('Parse Telegram Input').first().json.request;\nconst chatId = $('Parse Telegram Input').first().json.chatId;\nconst content = $json.choices?.[0]?.message?.content ?? $json.message?.content ?? $json.content ?? $json.data;\nif (!content) {\n  throw new Error('OpenRouter keyword generation returned no content.');\n}\n\nlet keywords;\nif (typeof content === 'string') {\n  keywords = JSON.parse(content);\n} else {\n  keywords = content;\n}\n\nreturn [{ json: { chatId, request, keywords } }];"
+      }
+    },
+    {
+      "id": "9c2698a2-06c1-4bd9-a274-4a12f432f009",
       "name": "Generate Article - OpenRouter",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        660,
-        0
+        1560,
+        240
       ],
-      "parameters": {},
-      "notes": "Call OpenRouter using automation/prompts/article-generation.md and automation/article-generation.config.json constraints."
+      "parameters": {
+        "url": "https://openrouter.ai/api/v1/chat/completions",
+        "method": "POST",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.OPENROUTER_API_KEY }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({\n  model: 'nvidia/llama-3.1-nemotron-ultra-253b-v1:free',\n  temperature: 0.55,\n  max_tokens: 3500,\n  messages: [\n    {\n      role: 'system',\n      content: [\n        'You are an expert Russian SEO copywriter for an accounting services website.',\n        'Return valid JSON only with keys title, description, slug, body, keyword_usage_notes, geo_notes, compliance_notes.',\n        'title must be 55-60 characters.',\n        'description must be 150-160 characters.',\n        'primary_keyword must appear in title and description.',\n        'body must be greater than 2500 characters and less than 2700 characters.',\n        'Use only these HTML tags in body: <b>, <strong>, <i>, <u>, <code>, <a>.',\n        'Include FAQ, CTA, and exactly one link using <a href=\"https://buhgalteralmaty.kz\">...</a> with no other links.',\n        'Do not use forbidden phrases: в эпоху цифровизации, спрос растет, все чаще выбирают, всё чаще выбирают, динамично развивающийся, на сегодняшний день.',\n        'Do not invent facts, prices, guarantees, rankings, licenses, team size, client counts, deadlines, tax outcomes, or legal conclusions.'\n      ].join('\\n')\n    },\n    {\n      role: 'user',\n      content: JSON.stringify({\n        request: $('Parse Keywords Response').first().json.request,\n        keywords: $('Parse Keywords Response').first().json.keywords,\n        requiredSiteLink: 'https://buhgalteralmaty.kz'\n      })\n    }\n  ]\n}) }}",
+        "options": {}
+      }
     },
     {
-      "name": "Validate Article",
+      "id": "9c2698a2-06c1-4bd9-a274-4a12f432f010",
+      "name": "Parse Article Response",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        880,
-        0
+        1820,
+        240
       ],
-      "parameters": {},
-      "notes": "Validate generated JSON with the same rules as automation/lib/article-validation.ts before preview or repair."
+      "parameters": {
+        "jsCode": "const upstream = $('Parse Keywords Response').first().json;\nconst content = $json.choices?.[0]?.message?.content ?? $json.message?.content ?? $json.content ?? $json.data;\nif (!content) {\n  throw new Error('OpenRouter article generation returned no content.');\n}\n\nlet draft;\nif (typeof content === 'string') {\n  draft = JSON.parse(content);\n} else {\n  draft = content;\n}\n\nreturn [{ json: { chatId: upstream.chatId, request: upstream.request, keywords: upstream.keywords, draft } }];"
+      }
     },
     {
-      "name": "Repair Article If Needed",
-      "type": "n8n-nodes-base.if",
-      "typeVersion": 2.2,
-      "position": [
-        1100,
-        0
-      ],
-      "parameters": {},
-      "notes": "If validation fails, route to an OpenRouter repair step using automation/prompts/article-repair.md; keep only compact state IDs."
-    },
-    {
-      "name": "Send Telegram Preview",
-      "type": "n8n-nodes-base.telegram",
-      "typeVersion": 1.2,
-      "position": [
-        1320,
-        0
-      ],
-      "parameters": {},
-      "notes": "Send title, description, body preview, and inline callbacks such as ok, edit, and draft; callback_data must stay short."
-    },
-    {
-      "name": "Handle Edit Callback",
-      "type": "n8n-nodes-base.telegramTrigger",
-      "typeVersion": 1,
-      "position": [
-        1540,
-        0
-      ],
-      "parameters": {},
-      "notes": "Receive short callback IDs such as edit:<draftId> and send:<draftId>; use n8n execution/workflow memory to find the draft article state."
-    },
-    {
-      "name": "Route Send Callback",
-      "type": "n8n-nodes-base.switch",
-      "typeVersion": 3.2,
-      "position": [
-        1760,
-        0
-      ],
-      "parameters": {},
-      "notes": "Route callback_data. Only send:<draftId> may continue to Create Tilda Draft Page; edit:<draftId> continues to article revision."
-    },
-    {
+      "id": "9c2698a2-06c1-4bd9-a274-4a12f432f011",
       "name": "Revise Article - OpenRouter",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        1980,
-        -120
+        1040,
+        40
       ],
-      "parameters": {},
-      "notes": "Call OpenRouter with automation/prompts/article-revision.md to apply Telegram edit instructions and return the same JSON shape."
+      "parameters": {
+        "url": "https://openrouter.ai/api/v1/chat/completions",
+        "method": "POST",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.OPENROUTER_API_KEY }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({\n  model: 'nvidia/llama-3.1-nemotron-ultra-253b-v1:free',\n  temperature: 0.45,\n  max_tokens: 3500,\n  messages: [\n    {\n      role: 'system',\n      content: [\n        'You revise an existing Russian SEO article draft after a Telegram edit instruction.',\n        'Return the same JSON shape: title, description, slug, body, keyword_usage_notes, geo_notes, compliance_notes.',\n        'Apply the edit instruction directly while preserving SEO coverage and factual safety.',\n        'Keep FAQ, CTA, and exactly one required link.',\n        'Keep title 55-60 characters, description 150-160 characters, and body 2500-2700 characters.'\n      ].join('\\n')\n    },\n    {\n      role: 'user',\n      content: JSON.stringify({\n        request: $('Route Telegram Event').first().json.request,\n        keywords: $('Route Telegram Event').first().json.keywords,\n        draft: $('Route Telegram Event').first().json.draft,\n        editInstruction: $('Route Telegram Event').first().json.editInstruction,\n        requiredSiteLink: 'https://buhgalteralmaty.kz'\n      })\n    }\n  ]\n}) }}",
+        "options": {}
+      },
+      "notes": "Runs only after a user taps Edit and then sends a plain Telegram message with the requested changes.",
+      "notesInFlow": true
     },
     {
+      "id": "9c2698a2-06c1-4bd9-a274-4a12f432f012",
+      "name": "Parse Revised Article Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1300,
+        40
+      ],
+      "parameters": {
+        "jsCode": "const upstream = $('Route Telegram Event').first().json;\nconst content = $json.choices?.[0]?.message?.content ?? $json.message?.content ?? $json.content ?? $json.data;\nif (!content) {\n  throw new Error('OpenRouter article revision returned no content.');\n}\n\nlet draft;\nif (typeof content === 'string') {\n  draft = JSON.parse(content);\n} else {\n  draft = content;\n}\n\nreturn [{ json: { chatId: upstream.chatId, request: upstream.request, keywords: upstream.keywords, draft } }];"
+      }
+    },
+    {
+      "id": "9c2698a2-06c1-4bd9-a274-4a12f432f013",
+      "name": "Validate Article",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2080,
+        140
+      ],
+      "parameters": {
+        "jsCode": "const item = $input.first().json;\nconst draft = item.draft;\nconst keywords = item.keywords;\n\nconst config = {\n  requiredSiteLink: 'https://buhgalteralmaty.kz',\n  bodyMinExclusive: 2500,\n  bodyMaxExclusive: 2700,\n  titleMin: 55,\n  titleMax: 60,\n  descriptionMin: 150,\n  descriptionMax: 160,\n  forbiddenTags: ['h1','h2','h3','h4','ul','ol','li','div','p','table','thead','tbody','tr','td','th','br','span'],\n  allowedTags: ['b','strong','i','u','code','a'],\n  forbiddenEntities: ['&nbsp;'],\n  forbiddenCharacters: ['*', '#', '«', '»', \"'\"],\n  forbiddenPhrases: ['в эпоху цифровизации','спрос растет','все чаще выбирают','всё чаще выбирают','динамично развивающийся','на сегодняшний день'],\n  requiredSections: ['FAQ', 'CTA'],\n};\n\nfunction normalize(value) {\n  return String(value ?? '').toLowerCase().replace(/ё/g, 'е').replace(/\\s+/g, ' ').trim();\n}\n\nfunction charLen(value) {\n  return Array.from(String(value ?? '')).length;\n}\n\nfunction countOccurrences(haystack, needle) {\n  const source = normalize(haystack);\n  const target = normalize(needle);\n  if (!target) return 0;\n  return source.match(new RegExp(target.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\\\$&'), 'g'))?.length ?? 0;\n}\n\nfunction coveredCount(body, terms) {\n  return (terms ?? []).filter((term) => countOccurrences(body, term) > 0).length;\n}\n\nfunction pushIssue(issues, code, message) {\n  issues.push({ code, message });\n}\n\nconst issues = [];\nconst titleLen = charLen(draft.title);\nconst descriptionLen = charLen(draft.description);\nconst bodyLen = charLen(draft.body);\n\nif (titleLen < config.titleMin) pushIssue(issues, 'title_too_short', 'Title is shorter than 55 characters.');\nif (titleLen > config.titleMax) pushIssue(issues, 'title_too_long', 'Title is longer than 60 characters.');\nif (descriptionLen < config.descriptionMin) pushIssue(issues, 'description_too_short', 'Description is shorter than 150 characters.');\nif (descriptionLen > config.descriptionMax) pushIssue(issues, 'description_too_long', 'Description is longer than 160 characters.');\nif (bodyLen <= config.bodyMinExclusive) pushIssue(issues, 'body_too_short', 'Body must be longer than 2500 characters.');\nif (bodyLen >= config.bodyMaxExclusive) pushIssue(issues, 'body_too_long', 'Body must be shorter than 2700 characters.');\n\nfor (const tag of config.forbiddenTags) {\n  if (new RegExp(`<\\\\/?${tag}(?:\\\\s|>|/)`, 'i').test(draft.body)) {\n    pushIssue(issues, 'forbidden_tag', `Forbidden tag found: ${tag}.`);\n  }\n}\n\nconst tagMatches = draft.body.matchAll(/<\\s*(\\/?)\\s*([a-zA-Z][a-zA-Z0-9-]*)([^<>]*?)\\/?\\s*>/g);\nlet anchorCount = 0;\nlet requiredLinkCount = 0;\nfor (const match of tagMatches) {\n  const tagName = match[2].toLowerCase();\n  const attrs = match[3] ?? '';\n  const closing = match[1] === '/';\n  if (!config.allowedTags.includes(tagName)) {\n    pushIssue(issues, 'unsupported_tag', `Unsupported tag found: ${tagName}.`);\n  }\n  if (closing) continue;\n  if (/\\son[a-z]+\\s*=/.test(attrs)) {\n    pushIssue(issues, 'unsafe_attribute', 'Unsafe event handler attribute found.');\n  }\n  if (tagName === 'a') {\n    anchorCount += 1;\n    const hrefMatch = attrs.match(/href\\s*=\\s*['\\\"]([^'\\\"]+)['\\\"]/i);\n    const href = hrefMatch?.[1] ?? '';\n    if (href === config.requiredSiteLink) {\n      requiredLinkCount += 1;\n    } else {\n      pushIssue(issues, 'unexpected_link', `Unexpected link found: ${href || '(missing href)'}.`);\n    }\n  }\n}\n\nif (anchorCount !== 1 || requiredLinkCount !== 1) {\n  pushIssue(issues, 'site_link_missing', 'Body must contain exactly one anchor with the required site link.');\n}\n\nfor (const entity of config.forbiddenEntities) {\n  if (draft.body.includes(entity)) pushIssue(issues, 'forbidden_entity', `Forbidden entity found: ${entity}.`);\n}\nfor (const char of config.forbiddenCharacters) {\n  if (draft.body.includes(char)) pushIssue(issues, 'forbidden_special_character', `Forbidden character found: ${char}.`);\n}\nfor (const phrase of config.forbiddenPhrases) {\n  if (normalize(draft.body).includes(normalize(phrase))) pushIssue(issues, 'forbidden_phrase', `Forbidden phrase found: ${phrase}.`);\n}\nfor (const section of config.requiredSections) {\n  if (!normalize(draft.body).includes(normalize(section))) pushIssue(issues, `${normalize(section)}_missing`, `Required section is missing: ${section}.`);\n}\n\nif (countOccurrences(draft.title, keywords.primary_keyword) === 0) pushIssue(issues, 'primary_keyword_missing_title', 'Primary keyword missing from title.');\nif (countOccurrences(draft.description, keywords.primary_keyword) === 0) pushIssue(issues, 'primary_keyword_missing_description', 'Primary keyword missing from description.');\nif (countOccurrences(Array.from(draft.body).slice(0, 500).join(''), keywords.primary_keyword) === 0) pushIssue(issues, 'primary_keyword_missing_body_start', 'Primary keyword missing from first 500 body characters.');\n\nconst bodyWords = normalize(draft.body).split(/\\s+/).filter(Boolean);\nconst primaryOccurrences = countOccurrences(draft.body, keywords.primary_keyword);\nconst primaryDensity = bodyWords.length > 0 ? Number(((primaryOccurrences / bodyWords.length) * 100).toFixed(2)) : 0;\nif (primaryDensity < 3) pushIssue(issues, 'primary_keyword_density_low', 'Primary keyword density is below 3 percent.');\nif (primaryDensity > 5) pushIssue(issues, 'primary_keyword_density_high', 'Primary keyword density is above 5 percent.');\nif (coveredCount(draft.body, keywords.high_frequency_keywords) < 2) pushIssue(issues, 'high_frequency_coverage_low', 'Not enough high-frequency keywords used.');\nif (coveredCount(draft.body, keywords.medium_tail_keywords) < 2) pushIssue(issues, 'medium_tail_coverage_low', 'Not enough medium-tail keywords used.');\nif (coveredCount(draft.body, keywords.long_tail_keywords) < 2) pushIssue(issues, 'long_tail_coverage_low', 'Not enough long-tail keywords used.');\nif (coveredCount(draft.body, keywords.geo_keywords) < 1) pushIssue(issues, 'geo_coverage_low', 'Not enough geo keywords used.');\n\nreturn [{\n  json: {\n    ...item,\n    validation: {\n      valid: issues.length === 0,\n      issues,\n      stats: {\n        titleLen,\n        descriptionLen,\n        bodyLen,\n        primaryOccurrences,\n        primaryDensity,\n      },\n    },\n  },\n}];"
+      },
+      "notes": "Embedded deterministic validator so the workflow is actually executable without copying helper code by hand.",
+      "notesInFlow": true
+    },
+    {
+      "id": "9c2698a2-06c1-4bd9-a274-4a12f432f014",
+      "name": "Repair Article If Needed",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2340,
+        140
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "version": 2,
+            "leftValue": "",
+            "caseSensitive": true,
+            "typeValidation": "strict"
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "cond-article-valid",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              },
+              "leftValue": "={{ $json.validation.valid }}",
+              "rightValue": ""
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "9c2698a2-06c1-4bd9-a274-4a12f432f015",
+      "name": "Repair Article - OpenRouter",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2600,
+        260
+      ],
+      "parameters": {
+        "url": "https://openrouter.ai/api/v1/chat/completions",
+        "method": "POST",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.OPENROUTER_API_KEY }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({\n  model: 'nvidia/llama-3.1-nemotron-ultra-253b-v1:free',\n  temperature: 0.25,\n  max_tokens: 3500,\n  messages: [\n    {\n      role: 'system',\n      content: [\n        'You repair a Russian SEO article JSON object that failed validation.',\n        'Return the same JSON shape: title, description, slug, body, keyword_usage_notes, geo_notes, compliance_notes.',\n        'Fix every supplied validation issue while preserving topic, intent, keyword strategy, FAQ, CTA, and the single required link.',\n        'Do not invent facts or unsupported business claims.'\n      ].join('\\n')\n    },\n    {\n      role: 'user',\n      content: JSON.stringify({\n        request: $('Validate Article').first().json.request,\n        keywords: $('Validate Article').first().json.keywords,\n        draft: $('Validate Article').first().json.draft,\n        validationIssues: $('Validate Article').first().json.validation.issues,\n        requiredSiteLink: 'https://buhgalteralmaty.kz'\n      })\n    }\n  ]\n}) }}",
+        "options": {}
+      }
+    },
+    {
+      "id": "9c2698a2-06c1-4bd9-a274-4a12f432f016",
+      "name": "Parse Repair Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2860,
+        260
+      ],
+      "parameters": {
+        "jsCode": "const upstream = $('Validate Article').first().json;\nconst content = $json.choices?.[0]?.message?.content ?? $json.message?.content ?? $json.content ?? $json.data;\nif (!content) {\n  throw new Error('OpenRouter article repair returned no content.');\n}\n\nlet draft;\nif (typeof content === 'string') {\n  draft = JSON.parse(content);\n} else {\n  draft = content;\n}\n\nreturn [{ json: { chatId: upstream.chatId, request: upstream.request, keywords: upstream.keywords, draft } }];"
+      }
+    },
+    {
+      "id": "9c2698a2-06c1-4bd9-a274-4a12f432f017",
+      "name": "Prepare Telegram Preview",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2600,
+        20
+      ],
+      "parameters": {
+        "jsCode": "const store = $getWorkflowStaticData('global');\nstore.drafts ??= {};\nstore.latestDraftByChat ??= {};\n\nconst item = $input.first().json;\nconst draftId = `draft-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;\nconst bodyPreview = item.draft.body.length > 900 ? `${item.draft.body.slice(0, 900).trim()}...` : item.draft.body;\nconst validationSummary = item.validation.issues.length === 0\n  ? 'Validation passed. Ready for edit or Tilda draft creation.'\n  : `Validation issues: ${item.validation.issues.map((issue) => issue.code).join(', ')}`;\n\nstore.drafts[draftId] = {\n  request: item.request,\n  keywords: item.keywords,\n  draft: item.draft,\n  savedAt: new Date().toISOString(),\n};\nstore.latestDraftByChat[String(item.chatId)] = draftId;\n\nreturn [{\n  json: {\n    chatId: item.chatId,\n    draftId,\n    draft: item.draft,\n    previewText: [\n      `Title: ${item.draft.title}`,\n      `Description: ${item.draft.description}`,\n      `Slug: ${item.draft.slug}`,\n      '',\n      bodyPreview,\n      '',\n      validationSummary,\n      '',\n      'Tap Edit, then send your plain-text correction as the next Telegram message.',\n    ].join('\\n'),\n  },\n}];"
+      }
+    },
+    {
+      "id": "9c2698a2-06c1-4bd9-a274-4a12f432f018",
+      "name": "Send Telegram Preview",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        2860,
+        20
+      ],
+      "parameters": {
+        "chatId": "={{ $json.chatId }}",
+        "text": "={{ $json.previewText }}",
+        "replyMarkup": "inlineKeyboard",
+        "inlineKeyboard": {
+          "rows": [
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "Edit",
+                    "additionalFields": {
+                      "callback_data": "=edit:{{ $json.draftId }}"
+                    }
+                  },
+                  {
+                    "text": "Send to Tilda Draft",
+                    "additionalFields": {
+                      "callback_data": "=send:{{ $json.draftId }}"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "notes": "Preview now includes working callback buttons instead of being an empty placeholder.",
+      "notesInFlow": true
+    },
+    {
+      "id": "9c2698a2-06c1-4bd9-a274-4a12f432f019",
+      "name": "Build Tilda Draft Payload",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1040,
+        440
+      ],
+      "parameters": {
+        "jsCode": "const item = $input.first().json;\nif (!$env.TILDA_DRAFT_ENDPOINT) {\n  throw new Error('TILDA_DRAFT_ENDPOINT is not set. The workflow is ready, but you still need a Tilda draft bridge endpoint.');\n}\n\nreturn [{\n  json: {\n    chatId: item.chatId,\n    draftId: item.draftId,\n    tildaRequest: {\n      publicKey: $env.TILDA_PUBLIC_KEY,\n      secretKey: $env.TILDA_SECRET_KEY,\n      projectId: $env.TILDA_PROJECT_ID,\n      title: item.draft.title,\n      description: item.draft.description,\n      slug: item.draft.slug,\n      body: item.draft.body,\n      published: '0'\n    }\n  }\n}];"
+      },
+      "notes": "Official Tilda export API docs do not document page creation. This workflow sends the prepared draft payload to your own bridge service via TILDA_DRAFT_ENDPOINT.",
+      "notesInFlow": true
+    },
+    {
+      "id": "9c2698a2-06c1-4bd9-a274-4a12f432f020",
       "name": "Create Tilda Draft Page",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        1980,
-        120
+        1300,
+        440
       ],
-      "parameters": {},
-      "notes": "Create a Tilda draft page only after Route Send Callback receives send:<draftId>; use TILDA_PUBLIC_KEY, TILDA_SECRET_KEY, and TILDA_PROJECT_ID; mirror automation/lib/tilda-payload.ts."
+      "parameters": {
+        "url": "={{ $env.TILDA_DRAFT_ENDPOINT }}",
+        "method": "POST",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.tildaRequest) }}",
+        "options": {}
+      }
+    },
+    {
+      "id": "9c2698a2-06c1-4bd9-a274-4a12f432f021",
+      "name": "Send Tilda Confirmation",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1560,
+        440
+      ],
+      "parameters": {
+        "chatId": "={{ $('Build Tilda Draft Payload').first().json.chatId }}",
+        "text": "={{ `Tilda draft request finished for ${$('Build Tilda Draft Payload').first().json.draftId}. Response: ${JSON.stringify($json)}` }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      }
     }
   ],
   "connections": {
@@ -129,7 +545,50 @@
       "main": [
         [
           {
+            "node": "Route Telegram Event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route Telegram Event": {
+      "main": [
+        [
+          {
+            "node": "Route Incoming Action",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route Incoming Action": {
+      "main": [
+        [
+          {
             "node": "Parse Telegram Input",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Ask For Edit Instruction",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Revise Article - OpenRouter",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Build Tilda Draft Payload",
             "type": "main",
             "index": 0
           }
@@ -151,6 +610,17 @@
       "main": [
         [
           {
+            "node": "Parse Keywords Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Keywords Response": {
+      "main": [
+        [
+          {
             "node": "Generate Article - OpenRouter",
             "type": "main",
             "index": 0
@@ -159,6 +629,39 @@
       ]
     },
     "Generate Article - OpenRouter": {
+      "main": [
+        [
+          {
+            "node": "Parse Article Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Article Response": {
+      "main": [
+        [
+          {
+            "node": "Validate Article",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Revise Article - OpenRouter": {
+      "main": [
+        [
+          {
+            "node": "Parse Revised Article Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Revised Article Response": {
       "main": [
         [
           {
@@ -184,40 +687,55 @@
       "main": [
         [
           {
+            "node": "Prepare Telegram Preview",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Repair Article - OpenRouter",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Repair Article - OpenRouter": {
+      "main": [
+        [
+          {
+            "node": "Parse Repair Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Repair Response": {
+      "main": [
+        [
+          {
+            "node": "Validate Article",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Telegram Preview": {
+      "main": [
+        [
+          {
             "node": "Send Telegram Preview",
             "type": "main",
             "index": 0
           }
-        ],
-        [
-          {
-            "node": "Generate Article - OpenRouter",
-            "type": "main",
-            "index": 0
-          }
         ]
       ]
     },
-    "Handle Edit Callback": {
+    "Build Tilda Draft Payload": {
       "main": [
-        [
-          {
-            "node": "Route Send Callback",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Route Send Callback": {
-      "main": [
-        [
-          {
-            "node": "Revise Article - OpenRouter",
-            "type": "main",
-            "index": 0
-          }
-        ],
         [
           {
             "node": "Create Tilda Draft Page",
@@ -227,11 +745,11 @@
         ]
       ]
     },
-    "Revise Article - OpenRouter": {
+    "Create Tilda Draft Page": {
       "main": [
         [
           {
-            "node": "Validate Article",
+            "node": "Send Tilda Confirmation",
             "type": "main",
             "index": 0
           }
@@ -250,7 +768,10 @@
       "TILDA_SECRET_KEY",
       "TILDA_PROJECT_ID"
     ],
-    "stateStorage": "n8n execution/workflow memory",
-    "publishingMode": "tilda draft only"
+    "requiredEnvironment": [
+      "TILDA_DRAFT_ENDPOINT"
+    ],
+    "stateStorage": "n8n workflow static data memory",
+    "publishingMode": "telegram preview before draft creation"
   }
 }

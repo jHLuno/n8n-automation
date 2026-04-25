@@ -2,7 +2,7 @@
 
 This guide covers the MVP setup for the Telegram-to-OpenRouter-to-Tilda SEO article workflow.
 
-The runtime is n8n deployed on Railway. Active article drafts are stored in n8n execution or workflow memory while the conversation is in progress. That state is operationally temporary: drafts can expire after an n8n restart, execution history cleanup, workflow edits, or manual data pruning. Treat Telegram preview state as short-lived and create a Tilda draft only after final approval.
+The runtime is n8n deployed on Railway. Active article drafts are stored in n8n workflow static memory while the conversation is in progress. That state is operationally temporary: drafts can expire after an n8n restart, workflow edits, or manual data pruning. Treat Telegram preview state as short-lived and create a Tilda draft only after final approval.
 
 ## Required Credentials and Variables
 
@@ -13,6 +13,7 @@ Configure these values in Railway and n8n credentials before activating the work
 - `TILDA_PUBLIC_KEY`
 - `TILDA_SECRET_KEY`
 - `TILDA_PROJECT_ID`
+- `TILDA_DRAFT_ENDPOINT`
 
 Do not commit credential values to this repository, paste them into prompt files, or store them in workflow notes. Use Railway environment variables and n8n credential storage.
 
@@ -29,7 +30,7 @@ The repository contains the stable pieces that should be mirrored into n8n:
 - `automation/lib/article-validation.ts`: deterministic article validation helper.
 - `automation/lib/telegram-preview.ts`: Telegram preview and inline button helper.
 - `automation/lib/tilda-payload.ts`: Tilda draft page payload helper.
-- `automation/n8n/workflow-outline.json`: minimum importable n8n scaffold with named nodes, connections, credential requirements in notes/meta, and implementation notes. It is not a fully wired production workflow.
+- `automation/n8n/workflow-outline.json`: populated n8n starter workflow with actual routing rules, code-node logic, OpenRouter requests, Telegram preview buttons, edit-loop state handling, and Tilda bridge payload delivery.
 
 ## n8n Build Steps
 
@@ -38,17 +39,13 @@ The repository contains the stable pieces that should be mirrored into n8n:
 3. Configure Railway environment variables for the required credentials and project ID.
 4. Expose the n8n public webhook URL and configure the Telegram bot webhook through the n8n Telegram Trigger node.
 5. In n8n, create Telegram, OpenRouter HTTP, and Tilda HTTP credentials using n8n credential storage or Railway environment expressions.
-6. Import `automation/n8n/workflow-outline.json` as the workflow scaffold.
-7. Keep the workflow inactive while wiring and testing nodes.
-8. Copy or mirror the parser logic from `automation/lib/telegram-input.ts` into the `Parse Telegram Input` Code node.
-9. Copy or mirror validation logic from `automation/lib/article-validation.ts` into the `Validate Article` Code node.
-10. Mirror preview and callback behavior from `automation/lib/telegram-preview.ts` in the Telegram preview step.
-11. Mirror Tilda payload construction from `automation/lib/tilda-payload.ts` in the Tilda HTTP node.
-12. Copy prompt templates from `automation/prompts/*.md` into the matching OpenRouter HTTP Request nodes.
-13. Copy config values from `automation/article-generation.config.json` into node expressions or a workflow config item.
-14. Wire the repair path so failed validation calls the repair prompt and returns to validation.
-15. Wire edit callbacks so Telegram edit instructions call the revision prompt and return to validation.
-16. Run the validation checklist below. Activate the workflow only after the Telegram and Tilda draft tests pass.
+6. Import `automation/n8n/workflow-outline.json` as the starter workflow.
+7. Add your Telegram credential to the Telegram nodes.
+8. Confirm the OpenRouter HTTP nodes can read `OPENROUTER_API_KEY` from the environment.
+9. Set `TILDA_DRAFT_ENDPOINT` to your own bridge service that creates a Tilda draft page from the payload. The official public Tilda export API docs do not document page creation, so this workflow deliberately sends the payload to your own bridge instead of inventing an undocumented endpoint.
+10. Review the embedded code in `Route Telegram Event`, `Parse Telegram Input`, `Validate Article`, `Prepare Telegram Preview`, and `Build Tilda Draft Payload`.
+11. If you want the prompts to match the markdown files exactly, copy text from `automation/prompts/*.md` into the matching OpenRouter nodes and replace the shorter inline system prompts.
+12. Run the validation checklist below. Activate the workflow only after the Telegram, edit-loop, and Tilda bridge tests pass.
 
 ## OpenRouter Request Shape
 
@@ -110,7 +107,7 @@ Expected parser result: topic is `аутсорсинг бухгалтерии д
 Before activating the workflow, verify:
 
 - n8n imports `automation/n8n/workflow-outline.json` without import errors.
-- Telegram Trigger receives both plain and structured test messages.
+- Telegram Trigger receives plain messages, edit-instruction messages, and callback queries.
 - Parse step returns topic, type, city, audience, requested length, and raw text consistently.
 - OpenRouter keyword generation returns valid JSON with primary, high-frequency, medium-tail, long-tail, and GEO keywords.
 - OpenRouter article generation returns title, description, body, and keyword metadata in the expected JSON shape.
@@ -124,12 +121,14 @@ Before activating the workflow, verify:
 - Keyword coverage meets the configured minimums.
 - Failed validation routes through the repair prompt and then re-runs validation.
 - Telegram preview includes enough article detail for approval and exposes Edit and Send to Tilda Draft actions.
-- Edit callback applies the instruction through the revision prompt and returns to validation before a new preview is sent.
-- Send to Tilda Draft creates an unpublished Tilda draft page and returns the draft link or ID in Telegram.
+- Edit callback asks for an instruction, the next Telegram message from that chat is treated as the edit instruction, and the revision path returns to validation before a new preview is sent.
+- Send to Tilda Draft sends the prepared payload to your `TILDA_DRAFT_ENDPOINT` bridge and returns the bridge response in Telegram.
 
 ## Tilda Publishing Rule
 
 The workflow must create an unpublished Tilda draft only after the operator presses the Send to Tilda Draft button in Telegram. It must not publish pages live, call live publication endpoints, or treat Telegram preview approval as automatic publishing.
+
+The public Tilda export API documentation currently covers content export and synchronization, not page creation. In this repo, draft creation is therefore delegated to a custom bridge endpoint under your control.
 
 ## Failure Handling
 
